@@ -492,3 +492,7 @@ export PI_DICTATION_BACKEND="whisper-cli -m ~/.pi/agent/models/ggml-tiny.en-q5_1
 # REA (reverse-engineer-anything) — Ghidra backend
 export GHIDRA_INSTALL_DIR="$HOME/tools/ghidra"
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+
+# dev-pi priority (plan B tuning): nvm bin outranks the nix profile on Ubuntu.
+# On NixOS there's no nvm, so bare `pi` falls through to the nix build.
+command -v nvm >/dev/null 2>&1 && export PATH="$(dirname "$(nvm which current 2>/dev/null)"):$PATH"
