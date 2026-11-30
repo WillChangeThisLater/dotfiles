@@ -15,6 +15,27 @@
         }
       ]
     },
+    // DEEPSEEK V4.1 FLASH 1017 (2026-10-17)
+    // AXE THIS when pi's model catalog ships formal support for
+    // deepseek/deepseek-v4.1-flash-1017 (run `pi update --models` and check
+    // `pi models` / the /model picker; also drop a line here if the 1017
+    // snapshot ever disappears from OpenRouter).
+    "openrouter": {
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "api": "openai-completions",
+      "models": [
+        {
+          "id": "deepseek/deepseek-v4.1-flash-1017",
+          "name": "DeepSeek V4.1 Flash 1017",
+          "input": ["text", "image"],
+          "reasoning": true,
+          "contextWindow": 1048576,
+          "maxTokens": 943718,
+          "cost": { "input": 0.09, "output": 0.55, "cacheRead": 0.008, "cacheWrite": 0 },
+          "thinkingLevelMap": { "off": "none", "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": null, "max": "max" }
+        }
+      ]
+    },
     "ipv6-llama-cpp": {
         "baseUrl": "http://[::1]:8080/v1",
         "api": "openai-completions",
