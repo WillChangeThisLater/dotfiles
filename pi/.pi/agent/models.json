@@ -32,6 +32,12 @@
           "contextWindow": 1048576,
           "maxTokens": 943718,
           "cost": { "input": 0.09, "output": 0.55, "cacheRead": 0.008, "cacheWrite": 0 },
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "supportsStrictMode": true,
+            "supportsStructuredOutputs": true,
+            "requiresReasoningContentOnAssistantMessages": true
+          },
           "thinkingLevelMap": { "off": "none", "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": null, "max": "max" }
         }
       ]
