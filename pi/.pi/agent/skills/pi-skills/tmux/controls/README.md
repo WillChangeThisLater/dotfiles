@@ -24,7 +24,7 @@ After tmux init (target lock + starting-state capture), identify the active inte
 ## Global patterns (apply to all controls)
 
 1. **Sticky target first**
-   - Respect active target (`session:window.pane`) established during init.
+   - Respect the active target pane ID (`%N`) established during init.
    - Do not switch targets without explicit user confirmation.
 
 2. **One-step interaction loop**

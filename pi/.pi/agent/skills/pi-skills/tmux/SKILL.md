@@ -11,28 +11,39 @@ I will often want you to interact with tmux using the tmux cli.
 
 This skill explains what I mean when I say things like this.
 
+# Target formats
+There are two target formats, and each has exactly one job:
+
+- **`session:window.pane`** (e.g. `skills:tmux.2`) is a *position*. Use it only to
+  resolve what the user said and to show the user where a pane is. Never pass it to
+  `send-keys` or `capture-pane`: if the user adds or kills a pane, the index can point
+  at a different pane.
+- **Pane ID `%N`** (e.g. `%7`) is a *specific pane*. It is unique across the tmux
+  server and never changes while the pane exists. Every `send-keys` and `capture-pane`
+  uses `-t %N`. If the pane is gone, tmux errors out instead of sending keys somewhere else.
+
+Never pass a bare index (`-t 1`, `-t .1`). tmux resolves it against whatever window
+the attached client is looking at.
+
 # Init ritual (required)
-When the user assigns a tmux target, you must lock a single active target and echo it back before taking actions.
-
-Use this exact target format everywhere:
-
-`session:window.pane`
-
-Example:
-
-`skills:tmux.2`
+When the user assigns a tmux target, you must resolve it to a pane ID, lock that pane ID, and echo it back before taking actions.
 
 Required init steps:
 
-1. **Lock active target**
-   - Record and use one active target exactly as provided by the user.
+1. **Resolve and lock active target**
+   - Resolve the user's target to a pane ID, once:
+     ```bash
+     tmux display-message -p -t <session:window.pane> '#{pane_id}'
+     ```
+     (`display-message -t` with an explicit target is fine here; see "Self-reference" for why the no-target form is not.)
+   - Lock that pane ID as the one active target.
    - Do not switch targets unless the user explicitly reassigns it.
 2. **Echo target to yourself and user**
-   - State: “Active tmux target: `<session:window.pane>`”.
+   - State: “Active tmux target: `%N` (currently `<session:window.pane>`)”.
 3. **Capture starting state**
    - Run:
      ```bash
-     tmux capture-pane -p -t <session:window.pane>
+     tmux capture-pane -p -t <pane-id>
      ```
    - Summarize what is currently running / visible in that pane.
 4. **Declare interaction scope**
@@ -47,8 +58,9 @@ Required init steps:
    - If no controls file exists, say so and proceed with cautious single-step send/capture loops.
 
 Sticky-target rule:
-- After init, all tmux interactions for that assigned system must use the active target.
-- If a command would use a different target, stop and ask for confirmation first.
+- After init, all tmux interactions for that assigned system must use the locked pane ID.
+- If a command would use a different pane ID, stop and ask for confirmation first.
+- If tmux says the pane no longer exists, stop and ask the user. Do not re-resolve the old `session:window.pane` yourself; a different pane may be sitting at that position now.
 
 ## "Pane X" always means the CURRENT window
 
@@ -56,8 +68,9 @@ When the user says "use pane X" or "run in pane X" without specifying a window,
 that pane is **always in the window you are currently running in**, e.g. if
 you are in session 0 window 4, then "pane 1" means `0:4.1`, never `0:0.1`.
 Even if the user used a pane in a different window earlier in the session, a
-bare "pane X" reference defaults to your current window. If there is ambiguity,
-ask, but the default is the current window.  (Incident: sent subagent test
+bare "pane X" reference defaults to the current window. If there is ambiguity,
+ask, but the default is the current window. Once resolved, lock the pane ID as
+the init ritual requires.  (Incident: sent subagent test
 commands to 0:0.1 when the user was watching 0:4.1.)
 
 ## "Create a new pane" convention
@@ -84,9 +97,9 @@ rules below are absolute; convenience never justifies skipping them.
    computed string. If `new-window` fails, STOP and diagnose — do not fall
    through to a different command. If you catch yourself writing
    `tmux send-keys -t $(some pipeline)`, stop entirely.
-3. **Prefer pane IDs** (`%N`) for repeat interactions, but re-verify pane
-   content even then — pane IDs are stable, but *whose* pane they point at can
-   surprise you if the window list shifted between your steps.
+3. **Always target pane IDs** (`%N`), and re-verify pane content even then.
+   A pane ID always points at the same pane, but the user may have quit the
+   program in it and started something else.
 4. **For throwaway test environments, create them in a session you own** (e.g.
    `tmux new-session -d -s my-test-env`), never as windows in the human's
    attached session, and drive them only via their pane IDs captured at creation.
@@ -96,24 +109,41 @@ rules below are absolute; convenience never justifies skipping them.
 ## Self-reference / current-pane lookup
 When the user gives a relative target (for example, just a pane index like `pane 2`), resolve it against your current tmux context first.
 
-Use:
+**To find your own pane**, use `$TMUX_PANE`:
 ```bash
-tmux display-message -p 'session=#{session_name} window=#{window_index}:#{window_name} pane=#{pane_index} id=#{pane_id}'
+echo "My pane: $TMUX_PANE"
+# Then resolve to session:window.pane:
+tmux list-panes -t $TMUX_PANE -F '#{session_name}:#{window_index}.#{pane_index} id=#{pane_id}'
 ```
 
-This reports the tmux client context where the command is executed. You can then infer missing pieces:
-- If user says `pane Z`, assume `<current-session>:<current-window>.Z`
-- If user says `window Y pane Z`, assume `<current-session>:Y.Z`
+`$TMUX_PANE` is set per-shell when the pane is created and does not change when the
+user switches focus. It is the only reliable way to identify *your own* pane.
 
-After resolving, echo the fully-qualified target (`session:window.pane`) before sending keys.
+**Do NOT use `tmux display-message -p` for self-identification.** That command reports
+the *currently focused* pane of the attached client — wherever the user is looking —
+not the pane where your shell is running. If the user switches to a different window
+while you're working, `display-message` will report *their* pane, not yours, and you
+will misidentify your own location. (Incident: agent thought it was in window 1 because
+the user had navigated there; created a pane in the wrong window.)
+
+`display-message -p` is fine for discovering what the user is *looking at* (e.g. "which
+pane does the user have focused?"), but never for answering "where am I?"
+
+Once you know your own pane ID, resolve relative targets:
+- If user says `pane Z`, assume `<your-session>:<your-window>.Z`
+- If user says `window Y pane Z`, assume `<your-session>:Y.Z`
+
+After resolving, lock the pane ID and echo both forms (“`%N` (currently `session:window.pane`)”) before sending keys.
 
 ### Known edge case: context drift
-The current tmux client context can change over time (different active pane/client, renamed windows, reattached clients, etc.). A previously captured `(session, window, pane)` may become stale.
+Pane IDs (`%N`) are stable for the lifetime of the pane, but the panes *around* yours
+can be created, destroyed, or reindexed. A pane index (`.0`, `.1`) is not stable.
 
 Therefore:
-- Re-run the `display-message` lookup before important relative-target actions.
-- Re-run it whenever behavior seems inconsistent (for example, `send-keys` succeeds but effects appear in the wrong place or nowhere visible).
-- Prefer pane IDs (like `%3`) for immediate follow-up actions when available, but still refresh context periodically.
+- Use `$TMUX_PANE` (not `display-message`) whenever you need your own location.
+- Use pane IDs (like `%3`) for every `send-keys` and `capture-pane`.
+- To tell the user where a pane is now, look up its current position from the ID:
+  `tmux display-message -p -t %3 '#{session_name}:#{window_index}.#{pane_index}'`.
 
 # Interacting with panes
 Pane interaction is a fundamental part of tmux. There are two primitives `send-keys` and `capture-pane`. `send-keys` gives you the "write" side of the puzzle, `capture-pane` gives you the "read". Together you can do basically everything
@@ -122,10 +152,10 @@ Pane interaction is a fundamental part of tmux. There are two primitives `send-k
 When a command you sent may run for minutes (builds, installs, test suites), avoid fixed long `sleep`s. Instead, append an echo with a unique sentinel to the command, then poll:
 
 ```bash
-tmux send-keys -t <target> "nix build .# 2>&1 | tail -15; echo SENTINEL-qx7f2k-done" Enter
+tmux send-keys -t <pane-id> "nix build .# 2>&1 | tail -15; echo SENTINEL-qx7f2k-done" Enter
 for i in $(seq 1 30); do
   sleep 10
-  if tmux capture-pane -p -t <target> | grep -q 'SENTINEL-qx7f2k-done'; then break; fi
+  if tmux capture-pane -p -t <pane-id> | grep -q 'SENTINEL-qx7f2k-done'; then break; fi
 done
 ```
 
@@ -135,6 +165,17 @@ Rules:
 - This responds faster than fixed sleeps and can't be fooled by the human typing in the pane mid-run (they'd have to type the sentinel).
 
 
+## Callback notification (for delegated work in another pane)
+When you launch a long-running process in another pane (e.g. a `claude --print` agent run), you can chain a `tmux send-keys` back to your own pane so you get notified inline when it finishes — no polling needed:
+
+```bash
+tmux send-keys -t <other-pane-id> "claude --print -p '...' 2>&1 | tee output.txt; tmux send-keys -t $TMUX_PANE \"echo 'agent done'\" Enter" Enter
+```
+
+When the command in `<other-pane>` finishes, it sends `echo 'agent done'` to your pane, which surfaces as a user message in your conversation.
+
+**This pattern requires user approval before use.** If the user is typing in your pane at the moment the callback fires, `send-keys` will inject text into the middle of their input. Always ask the user before setting up a callback to your own pane.
+
 Example: interacting with a shell
 
 ```bash
@@ -143,15 +184,18 @@ Example: interacting with a shell
 # after you've done this, i've asked you to tell me what files exist in the current directory
 # using 'ls'
 
+# resolve the position i gave you to a pane ID, once. say it prints %7
+tmux display-message -p -t skills:tmux.0 '#{pane_id}'
+
 # capture content of the pane 
-tmux capture-pane -p -t skills:tmux.0
+tmux capture-pane -p -t %7
 # sometimes you need to see more history
-tmux capture-pane -p -t skills:tmux.0 -S -500
+tmux capture-pane -p -t %7 -S -500
 
 # run 'ls' in the pane. this is done by literally sending "ls\n" to the pane
-tmux send-keys -t skills:tmux.0 "ls" Enter
+tmux send-keys -t %7 "ls" Enter
 # see the result
-tmux capture-pane -p -t skills:tmux.0
+tmux capture-pane -p -t %7
 ```
 
 Example: interacting with pi agent
@@ -161,17 +205,20 @@ Example: interacting with pi agent
 # introduce yourself. i've asked you to use the name 'bob'. i aksed you to both (a) ask for the agent's name
 # and land on a communication protocol you can use for inter-agent comms
 
+# resolve the position i gave you to a pane ID, once. say it prints %12
+tmux display-message -p -t agents:pi.2 '#{pane_id}'
+
 # interrupt the agent because i told you to
 # wait a second to make sure the esc goes through
-tmux send-keys -t agents:pi.2 Escape
+tmux send-keys -t %12 Escape
 sleep 1
 
 # clear any old prompt by entering backspace 10k times
-tmux send-keys -t agents:pi.2 -N 10000 BSpace
+tmux send-keys -t %12 -N 10000 BSpace
 
 # give the agent your message
 # need 'Enter' at the end to actually send the message
-tmux send-keys -t agents:pi.2 "hi. i am 'bob', a pi agent running on paul's system. i'd like you to tell me your name. then, let's figure out ..." Enter
+tmux send-keys -t %12 "hi. i am 'bob', a pi agent running on paul's system. i'd like you to tell me your name. then, let's figure out ..." Enter
 
 # wait a little, then check response
 # this is tricky, and <5> is subjective. if you don't see any visual change in the agent state
@@ -183,7 +230,7 @@ tmux send-keys -t agents:pi.2 "hi. i am 'bob', a pi agent running on paul's syst
 # there is no perfect answer for how to handle this. my advice is to poll the agent a few times (say, for up to 30 seconds) to see if state changes.
 # if not, interrupt it and ask it explicitly for a status update
 sleep 5
-tmux capture-pane -p -t agents:pi.2
+tmux capture-pane -p -t %12
 ```
 
 What complicates this is that each interactive command you run will have its own CLI interface. For instance, bash will respond to
@@ -195,16 +242,16 @@ The `bash` and `pi-agent` interfaces are relatively simple. `bash` is as you'd e
   * commands: `pi-agent` supports a bunch of custom commands. you can see a few pop up when you type just '/' (no enter)
 
     ```bash
-    tmux send-keys -t agents:pi.2 "/"
-    tmux capture-pane -p -t agents:pi.2 # a few commands should pop up
-    tmux send-keys -t agents:pi.2 -N 2 Down # navigate to the command you want using arrow keys, which in this case is down 2 from the top
+    tmux send-keys -t %12 "/"
+    tmux capture-pane -p -t %12 # a few commands should pop up
+    tmux send-keys -t %12 -N 2 Down # navigate to the command you want using arrow keys, which in this case is down 2 from the top
     ```
 
     you can run a command using '/<command>' with Enter. for instance, to run the settings command:
 
     ```bash
-    tmux send-keys -t agents:pi.2 "/settings" Enter
-    tmux capture-pane -p -t agents:pi.2 # setting options should pop up
+    tmux send-keys -t %12 "/settings" Enter
+    tmux capture-pane -p -t %12 # setting options should pop up
     ```
 
   * the menus `pi-agent` uses are interesting. you can actually search the menu by just typing the item
@@ -213,8 +260,8 @@ The `bash` and `pi-agent` interfaces are relatively simple. `bash` is as you'd e
     ```bash
     # assume you are already in /settings
     # do NOT use enter here
-    tmux send-keys -t agents:pi.2 "resize"
-    tmux capture-pane -p -t agents:pi.2 # options should pop up
+    tmux send-keys -t %12 "resize"
+    tmux capture-pane -p -t %12 # options should pop up
     ```
 
   * `Escape` will often get you from a sub menu to the home menu 
@@ -226,10 +273,14 @@ The `bash` and `pi-agent` interfaces are relatively simple. `bash` is as you'd e
 Read `controls/README.md` first for global control conventions and maintenance expectations.
 
 Some interfaces have custom control documentation that will help you interact with them. `pi-agent`, for instance,
-has controls at `controls/pi-agent/CONTROLS.md`, and generic shell interactions are covered in `controls/shell/CONTROLS.md`.
+has controls at `controls/pi-agent/CONTROLS.md`, and generic shell interactions are covered in `controls/shell/CONTROLS.md`. Neovim controls are planned at `controls/nvim/CONTROLS.md` but do not exist yet (needed by the `code-tour` skill) — until then, use cautious single-step send/capture loops for nvim.
 
 These control interfaces are hard won. Usually I generate these by spinning up an agent in one pane and the CLI I want to generate controls for in
 the other. I then prompt the agent do use tmux to "do things" in this CLI. I slowly guide the agent so it figures out how the CLI works. At some point,
 the agent has generated enough internal knowledge that it can write documentation for other agents about how to use the CLI. While this documentation is
 written by agents for agents, it should follow the general style and conventions of SKILL.md for consistency
 
+## Provenance
+- Body replaced 2026-11-30 with the content of `~/Documents/hdai-skills/TMUX.md` (newer revision of this same skill doc; adds target-formats doctrine, pane-ID-based init ritual, `$TMUX_PANE` self-lookup rule with incident notes, and the callback-notification pattern).
+- The previous version's locking of `session:window.pane` positions as active targets was wrong (indices shift); see "Target formats" above.
+- TODO: generate `controls/nvim/CONTROLS.md` (referenced by the `code-tour` skill).
