@@ -66,7 +66,10 @@ tmux split-pane -h
 
 P0_CMD="Xvfb :$DISPLAY_NUM -screen 0 1920x1080x24"
 P1_CMD="env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE DISPLAY=:$DISPLAY_NUM google-chrome --remote-debugging-port=$CHROME_PORT --user-data-dir=/tmp/chrome-$CHROME_PORT-profile --no-sandbox --disable-gpu"
-P2_CMD="env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE x11vnc -display :$DISPLAY_NUM -rfbport $VNC_PORT -forever -shared -nopw"
+# -localhost: bind 127.0.0.1 only; the vncviewer pane connects locally. Without it a -nopw VNC
+# listens on all interfaces and anyone on the LAN can view/control the display (2026-10-17:
+# exactly that was found running unauthenticated on 0.0.0.0:5900 for a week).
+P2_CMD="env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE x11vnc -display :$DISPLAY_NUM -rfbport $VNC_PORT -forever -shared -localhost -nopw"
 P3_CMD="vncviewer localhost:$VNC_PORT"
 
 tmux send-keys -t 0 "$P0_CMD" Enter
