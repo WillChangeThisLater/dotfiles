@@ -13,3 +13,10 @@ pi/.pi/agent/bin/
 # private keys — never version
 ssh/.ssh/github
 ssh/.ssh/known_hosts*
+
+# python and pytest caches
+__pycache__/
+.pytest_cache/
+
+# editor and local backups
+*.bak-*
